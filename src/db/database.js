@@ -925,7 +925,30 @@ async function acceptInvite(token, viewerUserId) {
 
 // 열람 권한 취소 (소유자만)
 async function revokeAccountViewer(id, ownerUserId) {
-  return query(`DELETE FROM account_viewers WHERE id = $1 AND account_id IN (SELECT id FROM ad_accounts WHERE user_id = $2)`, [id, ownerUserId]);
+  const r = await query(`DELETE FROM account_viewers WHERE id = $1 AND account_id IN (SELECT id FROM ad_accounts WHERE user_id = $2) RETURNING viewer_user_id`, [id, ownerUserId]);
+  const uid = r.rows[0]?.viewer_user_id;
+  if (uid) await deleteOrphanViewers(uid);
+  return r;
+}
+
+// 열람 권한이 하나도 남지 않은 광고주(열람자) 로그인 계정 삭제 + 로그인 세션 종료.
+// 권한을 모두 지운 뒤 다시 초대하면 새 계정으로 비밀번호를 설정할 수 있게 한다.
+async function deleteOrphanViewers(userId = null) {
+  const r = await query(`
+    DELETE FROM users u
+    WHERE u.role = 'viewer' AND ($1::int IS NULL OR u.id = $1)
+      AND NOT EXISTS (SELECT 1 FROM account_viewers v WHERE v.viewer_user_id = u.id)
+    RETURNING u.id`, [userId]);
+  for (const row of r.rows) {
+    await query(`DELETE FROM user_sessions WHERE (sess::jsonb ->> 'userId') = $1`, [String(row.id)]).catch(() => {});
+  }
+  return r.rows.length;
+}
+
+// 이 이메일의 열람 계정이 쓰이는 다른 광고주 이름 (초대 화면 안내용)
+async function getViewerAccessNames(userId) {
+  return (await all(`SELECT a.name FROM account_viewers v JOIN ad_accounts a ON a.id = v.account_id
+    WHERE v.viewer_user_id = $1 AND v.status = 'accepted' ORDER BY v.accepted_at`, [userId])).map(r => r.name);
 }
 
 async function getViewerUserByEmail(email) {
@@ -1483,7 +1506,7 @@ module.exports = Object.assign(module.exports, {
   upsertDaFile, getDaFiles, deleteDaFile, findDaFileInOtherPeriod, getDaPeriods, getDaLastSend, beginDaSend, finishDaSend,
   setDaWait, setDaReady, clearDaReady, getDaReady, getDaReadySet,
   addSelectedAccount, updateAccount, deleteAccount, saveReportConfig, parseReportConfig,
-  getViewerAccounts, getAccountViewers, createAccountInvite, getInviteByToken, acceptInvite, revokeAccountViewer, getViewerUserByEmail, createViewerUser,
+  getViewerAccounts, getAccountViewers, createAccountInvite, getInviteByToken, acceptInvite, revokeAccountViewer, deleteOrphanViewers, getViewerAccessNames, getViewerUserByEmail, createViewerUser,
   resetAdminPassword, deleteAllUsers, hashPassword, verifyPassword, passwordPolicyError,
   updateSyncStatus, upsertMasterCampaigns, upsertMasterAdgroups, upsertMasterKeywords, upsertMasterQi,
   getMasterCampaigns, getMasterAdgroups, getMasterKeywords, buildKeywordMaps,

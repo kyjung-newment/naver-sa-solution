@@ -799,6 +799,8 @@ router.get('/logout', (req, res) => {
 // 보조: 보안 코드(CRON_SECRET)로 관리자(admin) 계정 초기화 — 코드는 직원 관리 화면에서 확인 가능
 router.get('/reset-password', (req, res) => {
   const msg = req.query.msg || '';
+  // 초대 화면에서 온 경우에만 돌아갈 주소 허용 (외부 주소로 이동 불가)
+  const rpNext = /^\/(smart-sa|auto-bid\/(spo|ppo)|egojin-bid\/(spo|ppo)|auto-bid|egojin-bid)\/invite\/[A-Za-z0-9]+$/.test(String(req.query.next || '')) ? String(req.query.next) : '';
 
   res.send(layout('비밀번호 재설정', `
     <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#eef2ff,#f0f9ff)">
@@ -818,7 +820,7 @@ router.get('/reset-password', (req, res) => {
             <div id="rp-step1">
               <div class="form-group">
                 <label>아이디</label>
-                <input id="rp-username" placeholder="로그인 아이디 입력" autocomplete="username">
+                <input id="rp-username" placeholder="로그인 아이디 입력" autocomplete="username" value="${escHtml(String(req.query.u || '').slice(0, 200))}">
               </div>
               <button class="btn btn-primary" style="width:100%;justify-content:center;margin-top:4px" onclick="rpSendCode()" id="rp-send-btn">📧 인증코드 발송</button>
             </div>
@@ -875,6 +877,7 @@ router.get('/reset-password', (req, res) => {
         </div>
       </div>
     </div>
+    <script>var RP_NEXT = ${JSON.stringify(rpNext)};</script>
     <script>
     function rpMsg(t, err){ var el=document.getElementById('rp-msg'); el.style.color=err?'#dc2626':'#16a34a'; el.textContent=t||''; }
     function rpBack(){ document.getElementById('rp-step1').style.display='block'; document.getElementById('rp-step2').style.display='none'; rpMsg(''); }
@@ -906,8 +909,8 @@ router.get('/reset-password', (req, res) => {
         var j = await r.json();
         if (!j.ok) { rpMsg(j.error || '변경 실패', true); return; }
         document.getElementById('rp-step2').style.display = 'none';
-        rpMsg('✅ 비밀번호가 변경되었습니다. 새 비밀번호로 로그인하세요.');
-        setTimeout(function(){ location.href = '/smart-sa/login'; }, 1800);
+        rpMsg(RP_NEXT ? '✅ 비밀번호가 변경되었습니다. 초대 화면으로 돌아갑니다.' : '✅ 비밀번호가 변경되었습니다. 새 비밀번호로 로그인하세요.');
+        setTimeout(function(){ location.href = RP_NEXT || '/smart-sa/login'; }, 1800);
       } catch(e) { rpMsg('변경 실패: ' + e.message, true); }
       finally { btn.disabled = false; btn.textContent = '✅ 비밀번호 변경'; }
     }
@@ -2721,6 +2724,12 @@ router.get('/invite/:token', async (req, res) => {
   if (!inv) return res.send(inviteStandalone('초대', '<div class="card"><div class="card-body" style="text-align:center"><div style="font-size:36px">⚠️</div><h2 style="margin:8px 0">유효하지 않은 초대 링크</h2><p style="color:#6b7280">링크가 만료되었거나 잘못되었습니다. 담당자에게 재발송을 요청해주세요.</p></div></div>'));
   if (inviteClosed(inv)) return res.send(inviteStandalone('초대', inviteClosedHtml(inv)));
   const existing = await db.getViewerUserByEmail(inv.email);
+  const otherAccess = existing ? await db.getViewerAccessNames(existing.id).catch(() => []) : [];
+  const resetHref = `/smart-sa/reset-password?u=${encodeURIComponent(inv.email)}&next=${encodeURIComponent('/smart-sa/invite/' + req.params.token)}`;
+  const existingNote = existing ? `<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px 12px;font-size:12.5px;color:#92400e;line-height:1.6;margin-bottom:12px">
+      이 이메일로 만든 열람 계정이 이미 있습니다${otherAccess.length ? ` (${escHtml(otherAccess.slice(0, 3).join(', '))}${otherAccess.length > 3 ? ' 외' : ''} 열람 중)` : ''}.
+      그때 정한 <b>기존 비밀번호</b>를 입력하면 이 광고주 대시보드가 같은 계정에 추가됩니다.<br>
+      비밀번호가 기억나지 않으면 <a href="${resetHref}" style="color:#4f46e5;font-weight:700">이메일 인증으로 비밀번호 재설정</a> 후 이 화면으로 돌아오세요.</div>` : '';
   const inner = `
     <div class="card"><div class="card-body">
       <div style="text-align:center;margin-bottom:18px">
@@ -2730,6 +2739,7 @@ router.get('/invite/:token', async (req, res) => {
       </div>
       <form method="post" action="/smart-sa/invite/${req.params.token}">
         ${req.query.err ? '<div class="alert alert-err">' + escHtml(req.query.err) + '</div>' : ''}
+        ${existingNote}
         <div class="form-group"><label>로그인 아이디 (이메일)</label><input name="username" type="email" value="${escHtml(inv.email)}" readonly autocomplete="username" style="background:#f1f5f9;color:#334155"><div style="font-size:11.5px;color:#4f46e5;margin-top:4px">다음에 로그인할 때 이 <b>이메일 주소</b>를 아이디로 입력하세요.</div></div>
         <div class="form-group"><label>이름 (표시용)</label><input name="name" value="${existing ? escHtml(existing.name) : ''}" placeholder="이름" required></div>
         <div class="form-group"><label>비밀번호 ${existing ? '(기존 계정)' : '(새로 설정)'}</label><input type="password" name="password" placeholder="${existing ? '기존 비밀번호' : '비밀번호 설정'}" required minlength="4"></div>
@@ -2754,7 +2764,7 @@ router.post('/invite/:token', async (req, res) => {
     if (viewer) {
       // 기존 열람자 계정 → 비밀번호 확인 후 연결
       const auth = await db.authenticateUser(inv.email, password);
-      if (!auth) return back('이미 가입된 이메일입니다. 기존 비밀번호를 입력해주세요.');
+      if (!auth) return back('기존 계정의 비밀번호가 맞지 않습니다. 기억나지 않으면 아래 안내의 비밀번호 재설정을 이용해주세요.');
       viewer = auth;
     } else {
       const pwErr = db.passwordPolicyError(password);
@@ -9460,6 +9470,7 @@ router.get('/api/cron/cleanup-old-data', async (req, res) => {
     await db.pool.query(`DELETE FROM da_upload_ready WHERE until < CURRENT_DATE - INTERVAL '400 days'`).catch(() => {});
     // 보안: 감사 로그 400일 보관, 만료된 잠금 정리, 평문으로 남은 민감정보 암호화
     await guard.cleanup();
+    await db.deleteOrphanViewers().catch(() => 0);
     await db.secretBox.sealPlaintextRows(db.pool).catch(() => 0);
 
     // 네이버 리포트 job 정리 (계정당 100 한도 누적 방지 — master/stat 완료 job 삭제)
