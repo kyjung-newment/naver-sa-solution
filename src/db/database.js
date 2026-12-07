@@ -528,7 +528,11 @@ async function createUser(username, password, name, { isAdmin = 0, approved = 0,
 }
 
 async function getUserByUsername(username) {
-  return get('SELECT * FROM users WHERE username = $1', [username]);
+  const u = String(username || '').trim();
+  const exact = await get('SELECT * FROM users WHERE username = $1', [u]);
+  if (exact || !u.includes('@')) return exact;
+  // 이메일 아이디(광고주 열람 계정 등)는 대소문자 구분 없이 찾는다
+  return get('SELECT * FROM users WHERE LOWER(username) = LOWER($1) ORDER BY id LIMIT 1', [u]);
 }
 
 async function getUserById(id) {

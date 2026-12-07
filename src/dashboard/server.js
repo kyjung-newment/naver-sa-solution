@@ -457,13 +457,14 @@ router.get('/login', async (req, res) => {
         </div>
         <div class="card">
           <div class="card-body">
-            ${err === 'invalid' ? '<div class="alert alert-err">아이디 또는 비밀번호가 올바르지 않습니다.</div>' : ''}
+            ${err === 'invalid' ? '<div class="alert alert-err">아이디 또는 비밀번호가 올바르지 않습니다.<br><span style="font-size:12px">광고주(열람) 계정은 이름이 아니라 <b>초대받은 이메일 주소</b>로 로그인합니다.</span></div>' : ''}
             ${err === 'locked' ? `<div class="alert alert-err">로그인 실패가 반복되어 잠시 잠겼습니다. 약 ${Math.min(60, parseInt(req.query.m) || 15)}분 뒤 다시 시도하거나 비밀번호 찾기를 이용하세요.</div>` : ''}
             ${isFirst ? '<div class="alert alert-ok">최초 실행입니다. 관리자 계정을 생성해주세요.</div>' : ''}
             <form method="POST" action="${isFirst ? '/smart-sa/register' : '/smart-sa/login'}">
               <div class="form-group">
                 <label>${isFirst ? '아이디 (영문)' : '아이디'}</label>
-                <input name="username" id="login-username" required placeholder="username" autocomplete="username">
+                <input name="username" id="login-username" required placeholder="${isFirst ? 'username' : '아이디 또는 초대받은 이메일'}" autocomplete="username">
+                ${isFirst ? '' : '<div style="font-size:11.5px;color:#64748b;margin-top:4px">광고주(열람) 계정은 <b>초대 메일을 받은 이메일 주소</b>가 아이디입니다.</div>'}
               </div>
               ${isFirst ? `<div class="form-group"><label>이름</label><input name="name" required placeholder="홍길동"></div>` : ''}
               <div class="form-group">
@@ -2729,7 +2730,8 @@ router.get('/invite/:token', async (req, res) => {
       </div>
       <form method="post" action="/smart-sa/invite/${req.params.token}">
         ${req.query.err ? '<div class="alert alert-err">' + escHtml(req.query.err) + '</div>' : ''}
-        <div class="form-group"><label>이름</label><input name="name" value="${existing ? escHtml(existing.name) : ''}" placeholder="이름" required></div>
+        <div class="form-group"><label>로그인 아이디 (이메일)</label><input name="username" type="email" value="${escHtml(inv.email)}" readonly autocomplete="username" style="background:#f1f5f9;color:#334155"><div style="font-size:11.5px;color:#4f46e5;margin-top:4px">다음에 로그인할 때 이 <b>이메일 주소</b>를 아이디로 입력하세요.</div></div>
+        <div class="form-group"><label>이름 (표시용)</label><input name="name" value="${existing ? escHtml(existing.name) : ''}" placeholder="이름" required></div>
         <div class="form-group"><label>비밀번호 ${existing ? '(기존 계정)' : '(새로 설정)'}</label><input type="password" name="password" placeholder="${existing ? '기존 비밀번호' : '비밀번호 설정'}" required minlength="4"></div>
         <button class="btn btn-primary" style="width:100%;justify-content:center">${existing ? '로그인하고 대시보드 열기' : '계정 만들고 대시보드 열기'}</button>
       </form>

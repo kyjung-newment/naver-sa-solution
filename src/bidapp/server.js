@@ -2353,7 +2353,8 @@ router.get('/invite/:token', async (req, res) => {
       </div>
       <form method="post" action="${BASE}/invite/${req.params.token}">
         ${req.query.err ? '<div class="alert alert-err">' + escHtml(req.query.err) + '</div>' : ''}
-        <div style="margin-bottom:12px"><label>이름</label><input name="name" value="${existing ? escHtml(existing.name) : ''}" required></div>
+        <div style="margin-bottom:12px"><label>로그인 아이디 (이메일)</label><input name="username" type="email" value="${escHtml(inv.email)}" readonly autocomplete="username" style="background:#f1f5f9"><div style="font-size:11.5px;color:#4f46e5;margin-top:4px">다음에 로그인할 때 이 <b>이메일 주소</b>를 아이디로 입력하세요.</div></div>
+        <div style="margin-bottom:12px"><label>이름 (표시용)</label><input name="name" value="${existing ? escHtml(existing.name) : ''}" required></div>
         <div style="margin-bottom:16px"><label>비밀번호 ${existing ? '(기존 계정)' : '(새로 설정)'}</label><input type="password" name="password" required minlength="4"></div>
         <button class="btn btn-primary" style="width:100%;justify-content:center">${existing ? '로그인하고 입찰관리 열기' : '계정 만들고 입찰관리 열기'}</button>
       </form>

@@ -636,6 +636,7 @@ async function sendReport({ account, type, period, data, prevData, dateRange, pr
 
 // ─── 광고주 열람 초대 메일 ────────────────────────────────────────
 async function sendInviteEmail(account, { to, accountName, inviteUrl, inviterName }) {
+  const loginUrl = String(inviteUrl).replace(/\/invite\/[^/]*$/, '/login');
   const from = account.email_user;
   const html = `
   <div style="max-width:520px;margin:0 auto;font-family:'Apple SD Gothic Neo','Malgun Gothic',sans-serif;background:#f5f6fa;padding:28px">
@@ -652,6 +653,11 @@ async function sendInviteEmail(account, { to, accountName, inviteUrl, inviterNam
         </p>
         <div style="text-align:center;margin:24px 0">
           <a href="${inviteUrl}" style="display:inline-block;background:#6366f1;color:#fff;font-weight:700;font-size:15px;padding:13px 32px;border-radius:10px;text-decoration:none">초대 수락하고 대시보드 열기</a>
+        </div>
+        <div style="background:#eef2ff;border-radius:10px;padding:14px 16px;font-size:13px;color:#312e81;line-height:1.7">
+          <b>로그인 아이디: ${to}</b><br>
+          계정을 만든 뒤 다시 접속할 때는 이름이 아니라 이 <b>이메일 주소</b>를 아이디로 입력하세요.<br>
+          로그인 주소: <a href="${loginUrl}" style="color:#4f46e5">${loginUrl}</a>
         </div>
         <p style="font-size:12px;color:#9ca3af;line-height:1.6;margin:18px 0 0">
           버튼이 작동하지 않으면 아래 주소를 복사해 브라우저에 붙여넣으세요.<br>
