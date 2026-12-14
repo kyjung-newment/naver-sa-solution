@@ -436,7 +436,7 @@ function appLayout(title, content, user, activeMenu, opts = {}) {
         <div class="topbar-title">${escHtml(title)}</div>
         ${topbarAccount}
       </div>
-      <div class="content">${content}</div>
+      <div class="content">${opts.smtpIssue ? `<div style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:10px;padding:12px 16px;margin-bottom:16px;font-size:13px;line-height:1.6"><b>⚠ 자동리포트가 발송되지 않고 있습니다.</b> 다우오피스 로그인이 거부되었습니다(비밀번호 변경·만료). <a href="/smart-sa/profile" style="color:#b91c1c;font-weight:700;text-decoration:underline">내 정보 → 다우오피스 비밀번호</a>를 현재 비밀번호로 다시 저장하면 밀린 리포트가 다음 정각에 자동 발송됩니다.</div>` : ''}${content}</div>
     </div>
   `, user);
 }
@@ -735,7 +735,7 @@ router.get('/profile', requireLogin, async (req, res) => {
 router.post('/profile/smtp', requireLogin, async (req, res) => {
   const { daou_email, daou_pass, smtp_host } = req.body;
   if (daou_pass) {
-    await db.pool.query('UPDATE users SET daou_email = $1, smtp_pass = $2, smtp_host = $3 WHERE id = $4', [daou_email, db.secretBox.seal(daou_pass), smtp_host || 'outbound.daouoffice.com', req.session.userId]);
+    await db.pool.query('UPDATE users SET daou_email = $1, smtp_pass = $2, smtp_host = $3, smtp_updated_at = CURRENT_TIMESTAMP WHERE id = $4', [daou_email, db.secretBox.seal(daou_pass), smtp_host || 'outbound.daouoffice.com', req.session.userId]);
   } else {
     await db.pool.query('UPDATE users SET daou_email = $1, smtp_host = $2 WHERE id = $3', [daou_email, smtp_host || 'outbound.daouoffice.com', req.session.userId]);
   }
@@ -1729,9 +1729,20 @@ async function getLayoutOpts(req) {
       selId = String(accounts[0].id);
       try { req.session.selectedAccountId = selId; req.session.save(() => {}); } catch(_){}
     }
+    let smtpIssue = null;
+    if (!isViewer(req)) {
+      smtpIssue = await db.pool.query(`
+        SELECT l.error_msg, l.created_at FROM report_send_log l JOIN ad_accounts a ON a.id = l.account_id
+        JOIN users u ON u.id = a.user_id
+        WHERE a.user_id = $1 AND l.created_at > NOW() - INTERVAL '3 days'
+          AND (u.smtp_updated_at IS NULL OR u.smtp_updated_at < l.created_at)
+        ORDER BY l.id DESC LIMIT 1`, [req.session.userId]).then(r => r.rows[0]).catch(() => null);
+      if (!smtpIssue || !/^SMTP 인증 실패/.test(smtpIssue.error_msg || '')) smtpIssue = null;
+    }
     return {
       accounts,
       selectedAccountId: selId,
+      smtpIssue,
     };
   } catch (e) { return {}; }
 }
@@ -9155,13 +9166,15 @@ function latestScheduledFireKst(type, a, nowKstMs, ignoreWindow = false) {
         if (resumeAtMs && fireMs < resumeAtMs) return false; // 재개 이전 예정분은 소급 발송하지 않음
         if (lastMs >= fireMs) return false;            // 이번 주기 이미 발송됨
         // 재시도 상한: 이번 주기 실패 중 '최근 24h 내' 횟수 기준 (하루 4회) — 원인을 고치면 다음 날 자동 재개
-        const fails = (failsByAccount.get(a.id) || []).filter(t => t >= fireMs && t >= nowMs - 24 * 3600 * 1000).length;
+        const smtpFixedMs = a.owner_smtp_updated_at ? new Date(a.owner_smtp_updated_at).getTime() : 0;
+        const fails = (failsByAccount.get(a.id) || []).filter(t => t >= fireMs && t >= nowMs - 24 * 3600 * 1000 && t >= smtpFixedMs).length;
         if (fails >= MAX_ATTEMPTS_PER_PERIOD) return false;
         return true;
       });
       console.log(`🔄 Cron [${type}] KST ${curHour}시: 대상 ${accounts.length}/${allAccounts.length}개 (예정 경과·미발송${force ? '·force' : ''})`);
 
       let sent = 0, failed = 0;
+      const smtpAuthFailed = new Map(); // 발신 이메일 → 인증 실패 메시지 (이번 실행 한정)
       const failures = []; // 알림 메일용 실패 상세 수집
       const PER_ACCOUNT_TIMEOUT_MS = type === 'monthly' ? 420000 : 240000;
       // 전역 발신 계정(Gmail 등) — 설정돼 있으면 담당자 개별 SMTP 대신 이 계정으로 일괄 발송
@@ -9200,8 +9213,13 @@ function latestScheduledFireKst(type, a, nowKstMs, ignoreWindow = false) {
           if (!recipients.split(',').map(s => s.trim()).filter(Boolean).length) {
             throw new Error('수신 이메일 미설정 — 광고주 관리에서 리포트 수신 이메일을 등록하세요');
           }
+          const senderKey = String(account.email_user || '').toLowerCase();
+          if (smtpAuthFailed.has(senderKey)) throw new Error(smtpAuthFailed.get(senderKey));
           const smtpCheck = await verifySmtpAuth(account);
-          if (!smtpCheck.ok) throw new Error(smtpCheck.error);
+          if (!smtpCheck.ok) {
+            if (/인증 실패/.test(smtpCheck.error)) smtpAuthFailed.set(senderKey, smtpCheck.error);
+            throw new Error(smtpCheck.error);
+          }
           try {
             const probe = createApiClient({ apiKey: account.api_key, secretKey: account.secret_key, customerId: account.customer_id });
             await probe.getCampaigns();

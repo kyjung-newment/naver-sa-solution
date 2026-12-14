@@ -335,6 +335,7 @@ async function initDb() {
   // users에 다우오피스 연동 컬럼 추가
   try {
     await safeQuery(`ALTER TABLE users ADD COLUMN IF NOT EXISTS smtp_pass TEXT DEFAULT ''`);
+    await safeQuery(`ALTER TABLE users ADD COLUMN IF NOT EXISTS smtp_updated_at TIMESTAMP`);
     await safeQuery(`ALTER TABLE users ADD COLUMN IF NOT EXISTS daou_email TEXT DEFAULT ''`);
     await safeQuery(`ALTER TABLE users ADD COLUMN IF NOT EXISTS smtp_host TEXT DEFAULT 'outbound.daouoffice.com'`);
   } catch (e) { /* 이미 존재하면 무시 */ }
@@ -681,6 +682,7 @@ async function getAllAccountsWithFeature(feature) {
   return (await all(`
     SELECT ad_accounts.*,
            users.name AS user_name,
+           users.smtp_updated_at AS owner_smtp_updated_at,
            COALESCE(ac.api_key, users.api_key) AS api_key,
            COALESCE(ac.secret_key, users.secret_key) AS secret_key,
            COALESCE(ac.manager_customer_id, users.manager_customer_id) AS manager_customer_id
