@@ -436,7 +436,7 @@ function appLayout(title, content, user, activeMenu, opts = {}) {
         <div class="topbar-title">${escHtml(title)}</div>
         ${topbarAccount}
       </div>
-      <div class="content">${opts.smtpIssue ? `<div style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:10px;padding:12px 16px;margin-bottom:16px;font-size:13px;line-height:1.6"><b>⚠ 자동리포트가 발송되지 않고 있습니다.</b> 다우오피스 로그인이 거부되었습니다(비밀번호 변경·만료). <a href="/smart-sa/profile" style="color:#b91c1c;font-weight:700;text-decoration:underline">내 정보 → 다우오피스 비밀번호</a>를 현재 비밀번호로 다시 저장하면 밀린 리포트가 다음 정각에 자동 발송됩니다.</div>` : ''}${content}</div>
+      <div class="content">${opts.smtpIssue ? `<div style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:10px;padding:12px 16px;margin-bottom:16px;font-size:13px;line-height:1.6"><b>⚠ 자동리포트가 발송되지 않고 있습니다.</b> 다우오피스 로그인이 거부되었습니다(비밀번호 변경·만료). <a href="/smart-sa/profile" style="color:#b91c1c;font-weight:700;text-decoration:underline">내 정보</a>에서 조치하세요: ① 다우오피스 <b>프로필 &gt; 설정 &gt; 보안설정 &gt; 로그인/인증관리</b>의 "메일 클라이언트" [계정 잠금 해제] ② 내 정보에서 현재 비밀번호 입력 후 SMTP 연결 테스트 1회. 성공하면 밀린 리포트가 다음 정각에 자동 발송됩니다.</div>` : ''}${content}</div>
     </div>
   `, user);
 }
@@ -765,8 +765,9 @@ router.post('/profile/smtp-test', requireLogin, async (req, res) => {
         guard.audit(req, 'smtp_test', { detail: `성공 ${h}${typedPass ? ' · 저장' : ''}` });
         return res.json({ ok: true, message: `SMTP 연결 성공 (${h}, ${email})${typedPass ? ' — 입력한 비밀번호를 저장했습니다.' : ''}` });
       } catch (e) {
-        if (/553|535|auth/i.test(String(e.message))) authRejected = true;
         errors.push(`${h}:465 → ${e.message}`);
+        // 로그인 거부면 다른 서버로 재시도하지 않는다 (다우오피스는 실패 5회에 외부 메일 접속을 차단)
+        if (/553|535|auth/i.test(String(e.message))) { authRejected = true; break; }
       }
     }
     guard.audit(req, 'smtp_test', { ok: false, detail: authRejected ? '553 로그인 거부' : '연결 실패' });
@@ -775,10 +776,11 @@ router.post('/profile/smtp-test', requireLogin, async (req, res) => {
         '다우오피스가 이 계정의 메일 발송 로그인(SMTP)을 거부했습니다 (553 Auth failure).',
         `${typedPass ? '방금 입력한' : '저장된'} 비밀번호로 시도했습니다.`,
         '',
-        '확인할 것:',
-        '1) 다우오피스 웹메일에 같은 이메일·비밀번호로 로그인되는지 확인하세요.',
-        '2) 웹메일은 되는데 여기서만 실패하면, 다우오피스에서 외부 메일 프로그램(SMTP) 로그인이 막혔거나 반복 실패로 잠긴 상태입니다. 다우오피스 관리자에게 SMTP 잠금 해제·외부 메일 프로그램 허용을 요청하세요.',
-        '3) 다우오피스 보안 설정에 2단계 인증이 켜져 있으면 일반 비밀번호로는 SMTP 로그인이 되지 않습니다.',
+        '다우오피스는 로그인이 5회 실패하면 외부 메일 프로그램 접속을 차단합니다 (웹메일은 정상). 아래 순서대로 하세요.',
+        '1) 다우오피스 접속 → 프로필 > 설정 > 보안설정 > 로그인/인증관리',
+        '2) "메일 클라이언트(SMTP/IMAP/POP)" 항목의 [계정 잠금 해제] 버튼 클릭 (본인만 가능)',
+        '3) 이 화면에서 현재 다우오피스 비밀번호를 입력하고 [SMTP 연결 테스트]를 1번만 누르세요. 성공하면 자동 저장됩니다.',
+        '※ 잠금 해제 전에 테스트를 반복하면 실패 횟수가 쌓여 다시 차단됩니다.',
         '',
         ...errors,
       ].join('\n') });
