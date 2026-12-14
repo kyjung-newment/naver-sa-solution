@@ -11,7 +11,7 @@ const EVENT_LABEL = {
   login_ok: '로그인', login_fail: '로그인 실패', login_blocked: '잠금 중 로그인 시도', login_locked: '로그인 잠금 발생', logout: '로그아웃',
   signup: '회원가입', password_change: '비밀번호 변경', password_reset_code: '재설정 코드 발송', password_reset_fail: '재설정 코드 오입력',
   password_reset_done: '비밀번호 재설정', admin_reset_ok: '보안코드 관리자 초기화', admin_reset_fail: '보안코드 초기화 실패',
-  smtp_change: '발신 메일 변경', api_credential_change: 'API 키 변경', viewer_invite_accept: '열람 초대 수락',
+  smtp_change: '발신 메일 변경', smtp_test: 'SMTP 연결 테스트', api_credential_change: 'API 키 변경', viewer_invite_accept: '열람 초대 수락',
   export_report_excel: '리포트 엑셀 내려받기', view_report_preview: '리포트 미리보기', export_analysis_excel: '분석 엑셀 내려받기',
   export_da_excel: 'DA 엑셀 내려받기', view_da_preview: 'DA 미리보기', export_strategy_excel: '전략 엑셀 내려받기',
   export_account_template: '광고주 양식 내려받기', reveal_reset_secret: '보안코드 조회', change: '설정·데이터 변경',

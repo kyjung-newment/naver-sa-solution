@@ -703,11 +703,12 @@ router.get('/profile', requireLogin, async (req, res) => {
           const btn=event.target; btn.disabled=true; btn.textContent='테스트 중...';
           const res=document.getElementById('smtp-test-result');
           try{
-            const r=await fetch('/smart-sa/profile/smtp-test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});
+            const f=btn.closest('form');
+            const r=await fetch('/smart-sa/profile/smtp-test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({daou_email:f.daou_email.value,daou_pass:f.daou_pass.value,smtp_host:f.smtp_host.value})});
             const j=await r.json();
             res.style.display='block';
             if(j.ok){res.style.background='#f0fdf4';res.style.border='1px solid #bbf7d0';res.style.color='#166534';res.textContent='✅ '+j.message;}
-            else{res.style.background='#fef2f2';res.style.border='1px solid #fecaca';res.style.color='#991b1b';res.textContent='❌ '+j.error;}
+            else{res.style.background='#fef2f2';res.style.border='1px solid #fecaca';res.style.color='#991b1b';res.style.whiteSpace='pre-line';res.textContent='❌ '+j.error;}
           }catch(e){res.style.display='block';res.style.background='#fef2f2';res.style.border='1px solid #fecaca';res.style.color='#991b1b';res.textContent='❌ '+e.message;}
           finally{btn.disabled=false;btn.textContent='📧 SMTP 연결 테스트';}
         }
@@ -745,28 +746,44 @@ router.post('/profile/smtp', requireLogin, async (req, res) => {
 
 router.post('/profile/smtp-test', requireLogin, async (req, res) => {
   try {
-    const smtp = await db.getSmtpCredentials(req.session.userId);
-    if (!smtp?.daou_email || !smtp?.smtp_pass) {
-      return res.json({ ok: false, error: 'SMTP 설정이 없습니다. 먼저 저장해주세요.' });
-    }
+    const saved = await db.getSmtpCredentials(req.session.userId);
+    const email = String(req.body?.daou_email || saved?.daou_email || '').trim();
+    const typedPass = String(req.body?.daou_pass || '');
+    const pass = typedPass || saved?.smtp_pass || '';
+    const host = String(req.body?.smtp_host || saved?.smtp_host || 'outbound.daouoffice.com');
+    if (!email || !pass) return res.json({ ok: false, error: '다우오피스 이메일과 비밀번호를 입력하세요.' });
     const nodemailer = require('nodemailer');
-    const servers = [
-      { host: smtp.smtp_host || 'outbound.daouoffice.com', port: 465, secure: true },
-      { host: 'send.daouoffice.com', port: 465, secure: true },
-      { host: smtp.smtp_host || 'outbound.daouoffice.com', port: 587, secure: false },
-      { host: 'send.daouoffice.com', port: 587, secure: false },
-      { host: 'smtp.daouoffice.com', port: 465, secure: true },
-      { host: 'smtp.daouoffice.com', port: 587, secure: false },
-    ];
+    const hosts = [...new Set([host, 'outbound.daouoffice.com', 'send.daouoffice.com'])];
     const errors = [];
-    for (const srv of servers) {
+    let authRejected = false;
+    for (const h of hosts) {
       try {
-        const t = nodemailer.createTransport({ ...srv, auth: { user: smtp.daou_email, pass: smtp.smtp_pass }, connectionTimeout: 8000, greetingTimeout: 8000 });
+        const t = nodemailer.createTransport({ host: h, port: 465, secure: true, auth: { user: email, pass }, connectionTimeout: 8000, greetingTimeout: 8000 });
         await t.verify();
-        return res.json({ ok: true, message: `SMTP 연결 성공! (${srv.host}:${srv.port}, ${smtp.daou_email})` });
-      } catch (e) { errors.push(`${srv.host}:${srv.port} → ${e.message}`); }
+        // 입력한 비밀번호로 성공하면 바로 저장 (저장 전 테스트로 인한 혼동 방지)
+        if (typedPass) await db.pool.query('UPDATE users SET daou_email = $1, smtp_pass = $2, smtp_host = $3, smtp_updated_at = CURRENT_TIMESTAMP WHERE id = $4', [email, db.secretBox.seal(typedPass), h, req.session.userId]);
+        guard.audit(req, 'smtp_test', { detail: `성공 ${h}${typedPass ? ' · 저장' : ''}` });
+        return res.json({ ok: true, message: `SMTP 연결 성공 (${h}, ${email})${typedPass ? ' — 입력한 비밀번호를 저장했습니다.' : ''}` });
+      } catch (e) {
+        if (/553|535|auth/i.test(String(e.message))) authRejected = true;
+        errors.push(`${h}:465 → ${e.message}`);
+      }
     }
-    res.json({ ok: false, error: `모든 SMTP 서버 연결 실패:\n${errors.join('\n')}` });
+    guard.audit(req, 'smtp_test', { ok: false, detail: authRejected ? '553 로그인 거부' : '연결 실패' });
+    if (authRejected) {
+      return res.json({ ok: false, error: [
+        '다우오피스가 이 계정의 메일 발송 로그인(SMTP)을 거부했습니다 (553 Auth failure).',
+        `${typedPass ? '방금 입력한' : '저장된'} 비밀번호로 시도했습니다.`,
+        '',
+        '확인할 것:',
+        '1) 다우오피스 웹메일에 같은 이메일·비밀번호로 로그인되는지 확인하세요.',
+        '2) 웹메일은 되는데 여기서만 실패하면, 다우오피스에서 외부 메일 프로그램(SMTP) 로그인이 막혔거나 반복 실패로 잠긴 상태입니다. 다우오피스 관리자에게 SMTP 잠금 해제·외부 메일 프로그램 허용을 요청하세요.',
+        '3) 다우오피스 보안 설정에 2단계 인증이 켜져 있으면 일반 비밀번호로는 SMTP 로그인이 되지 않습니다.',
+        '',
+        ...errors,
+      ].join('\n') });
+    }
+    res.json({ ok: false, error: `다우오피스 메일 서버에 연결하지 못했습니다:\n${errors.join('\n')}` });
   } catch (e) {
     res.json({ ok: false, error: `SMTP 테스트 오류: ${e.message}` });
   }
@@ -9175,6 +9192,11 @@ function latestScheduledFireKst(type, a, nowKstMs, ignoreWindow = false) {
 
       let sent = 0, failed = 0;
       const smtpAuthFailed = new Map(); // 발신 이메일 → 인증 실패 메시지 (이번 실행 한정)
+      // 마지막 비밀번호 저장 이후 이미 다우오피스가 로그인을 거부한 담당자 → 재저장 전까지 로그인 시도 보류
+      const smtpBlockedUsers = new Set(await db.pool.query(`
+        SELECT DISTINCT a.user_id FROM report_send_log l JOIN ad_accounts a ON a.id = l.account_id JOIN users u ON u.id = a.user_id
+        WHERE l.status = 'failed' AND l.error_msg LIKE 'SMTP 인증 실패%' AND l.created_at > NOW() - INTERVAL '3 days'
+          AND (u.smtp_updated_at IS NULL OR l.created_at > u.smtp_updated_at)`).then(r => r.rows.map(x => x.user_id)).catch(() => []));
       const failures = []; // 알림 메일용 실패 상세 수집
       const PER_ACCOUNT_TIMEOUT_MS = type === 'monthly' ? 420000 : 240000;
       // 전역 발신 계정(Gmail 등) — 설정돼 있으면 담당자 개별 SMTP 대신 이 계정으로 일괄 발송
@@ -9215,6 +9237,9 @@ function latestScheduledFireKst(type, a, nowKstMs, ignoreWindow = false) {
           }
           const senderKey = String(account.email_user || '').toLowerCase();
           if (smtpAuthFailed.has(senderKey)) throw new Error(smtpAuthFailed.get(senderKey));
+          if (!globalSmtp && smtpBlockedUsers.has(account.user_id)) {
+            throw new Error(`SMTP 인증 실패(${account.email_user}): 다우오피스 로그인 거부 상태 — 내 정보에서 비밀번호를 다시 저장할 때까지 재시도 보류 (계정 잠금 방지)`);
+          }
           const smtpCheck = await verifySmtpAuth(account);
           if (!smtpCheck.ok) {
             if (/인증 실패/.test(smtpCheck.error)) smtpAuthFailed.set(senderKey, smtpCheck.error);
